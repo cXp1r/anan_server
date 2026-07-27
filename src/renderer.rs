@@ -9,8 +9,8 @@ use crate::{
 };
 
 const WIDTH: u32 = 700;
-const CENTER: (i32, i32) = (1196, 1086);
-const SMALL_SIZE: u32 = 1300;
+const CENTER: ((i32, i32), (i32, i32)) = ((1196, 1086), (1392, 1186));
+const SMALL_SIZES: (u32, u32) = (1300, 1400);
 const DEFAULT_FONT_PIXEL_HEIGHT: u8 = 80;
 const DEFAULT_COLOR: Rgba<u8> = Rgba([0, 0, 0, 255]);
 const HIGHLIGHT_COLOR: Rgba<u8> = Rgba([164, 159, 241, 255]);
@@ -58,15 +58,16 @@ pub(crate) fn render_image(
     let library = Library::init()?;
     let face = library.new_memory_face2(state.font_data.clone(), 0)?;
     face.set_pixel_sizes(0, font_size as u32)?;
-    draw_word(&mut image, word, font_size, &face)?;
+    draw_word(&mut image, word, font_size, &face, anchor(form))?;
 
     let rendered = match size {
         ImageSize::Smaller => {
-            if image.width() < SMALL_SIZE || image.height() < SMALL_SIZE {
+            let smaller_size = smaller_size(form);
+            if image.width() < smaller_size || image.height() < smaller_size {
                 return Err("source image is smaller than the requested crop".into());
             }
-            let left = (image.width() - SMALL_SIZE) / 2;
-            imageops::crop_imm(&image, left, 0, SMALL_SIZE, SMALL_SIZE).to_image()
+            let left = (image.width() - smaller_size) / 2;
+            imageops::crop_imm(&image, left, 0, smaller_size, smaller_size).to_image()
         }
         ImageSize::Original => image,
     };
@@ -79,6 +80,7 @@ fn draw_word(
     word: &str,
     font_size: u8,
     face: &Face<Arc<[u8]>>,
+    center: (i32, i32),
 ) -> Result<(), AppError> {
     let lines = wrap_text(word, WIDTH as f32 / font_size as f32);
     let longest_width = lines
@@ -93,12 +95,12 @@ fn draw_word(
     })?;
     let line_height = (metrics.height >> 6) as i32 + 4;
     let text_height = line_height * lines.len() as i32;
-    let first_baseline = CENTER.1 - text_height / 2 + (metrics.ascender >> 6) as i32;
+    let first_baseline = center.1 - text_height / 2 + (metrics.ascender >> 6) as i32;
 
     let mut closing = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let width = line_width(face, line)?;
-        let x = CENTER.0 - longest_width / 2 + (longest_width - width) / 2;
+        let x = center.0 - longest_width / 2 + (longest_width - width) / 2;
         let baseline = first_baseline + index as i32 * line_height;
         let mut advance = 0;
         for segment in color_segments_with_closing(line, &mut closing) {
@@ -114,6 +116,20 @@ fn draw_word(
     }
 
     Ok(())
+}
+
+fn anchor(form: ImageForm) -> (i32, i32) {
+    match form {
+        ImageForm::Normal => CENTER.0,
+        ImageForm::Super => CENTER.1,
+    }
+}
+
+fn smaller_size(form: ImageForm) -> u32 {
+    match form {
+        ImageForm::Normal => SMALL_SIZES.0,
+        ImageForm::Super => SMALL_SIZES.1,
+    }
 }
 
 fn line_width(face: &Face<Arc<[u8]>>, text: &str) -> freetype::FtResult<i32> {
@@ -405,4 +421,15 @@ fn encode_png(image: RgbaImage) -> Result<Vec<u8>, image::ImageError> {
     let mut output = Vec::new();
     DynamicImage::ImageRgba8(image).write_to(&mut Cursor::new(&mut output), ImageFormat::Png)?;
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smaller_size_depends_on_form() {
+        assert_eq!(smaller_size(ImageForm::Normal), 1300);
+        assert_eq!(smaller_size(ImageForm::Super), 1400);
+    }
 }
