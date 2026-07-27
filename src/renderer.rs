@@ -6,7 +6,7 @@ use image::{DynamicImage, ImageFormat, Rgba, RgbaImage, imageops};
 use crate::{AppError, assets::AppState};
 
 const WIDTH: u32 = 700;
-const CENTER: (i32, i32) = (1201, 1086);
+const CENTER: (i32, i32) = (1196, 1086);
 const SMALL_SIZE: u32 = 1300;
 const DEFAULT_FONT_PIXEL_HEIGHT: u8 = 80;
 const DEFAULT_COLOR: Rgba<u8> = Rgba([0, 0, 0, 255]);
