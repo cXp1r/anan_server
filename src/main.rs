@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use assets::{AppState, FONT_FILE, ImageLoadMode, executable_directory};
+use assets::{AppState, FONT_FILE, ImageLoadMode, executable_directory, is_image_category};
 use axum::{
     Router,
     extract::{Query, State},
@@ -25,6 +25,7 @@ type AppError = Box<dyn std::error::Error + Send + Sync>;
 #[derive(Deserialize)]
 struct ImageQuery {
     word: Option<String>,
+    emotion: Option<String>,
     isize: Option<String>,
     fsize: Option<u8>,
 }
@@ -106,12 +107,24 @@ async fn create_image_response(
         Ok(font_size) => font_size,
         Err(message) => return error_response(StatusCode::BAD_REQUEST, message),
     };
-    let category = match state.emotion_classifier.infer(&word) {
-        Ok(category) => category,
-        Err(error) => {
-            eprintln!("failed to infer emotion: {error}");
-            return error_response(StatusCode::INTERNAL_SERVER_ERROR, "failed to infer emotion");
+    let category = match query.emotion.as_deref() {
+        Some(category) if is_image_category(category) => category,
+        Some(_) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "emotion must be a configured image category",
+            );
         }
+        None => match state.emotion_classifier.infer(&word) {
+            Ok(category) => category,
+            Err(error) => {
+                eprintln!("failed to infer emotion: {error}");
+                return error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "failed to infer emotion",
+                );
+            }
+        },
     };
 
     match render_image(&word, category, size, font_size, &state.assets) {

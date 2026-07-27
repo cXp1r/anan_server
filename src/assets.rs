@@ -25,6 +25,10 @@ static IMAGE_CATEGORY_MAX_INDEX: phf::Map<&'static str, u64> = phf_map! {
     "surprised" => 1,
 };
 
+pub(crate) fn is_image_category(category: &str) -> bool {
+    IMAGE_CATEGORY_MAX_INDEX.contains_key(category)
+}
+
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub(crate) enum ImageLoadMode {
     Realtime,
