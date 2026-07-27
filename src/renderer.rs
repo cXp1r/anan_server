@@ -11,6 +11,8 @@ const SMALL_SIZE: u32 = 1300;
 const DEFAULT_FONT_PIXEL_HEIGHT: u8 = 80;
 const DEFAULT_COLOR: Rgba<u8> = Rgba([0, 0, 0, 255]);
 const HIGHLIGHT_COLOR: Rgba<u8> = Rgba([164, 159, 241, 255]);
+const ENGLISH_CHARACTER_WIDTH: f32 = 0.5;
+const COLOR_MARKER_WIDTH: f32 = 0.375;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ImageSize {
@@ -74,7 +76,7 @@ fn draw_word(
     font_size: u8,
     face: &Face<Arc<[u8]>>,
 ) -> Result<(), AppError> {
-    let lines = wrap_text(word, characters_per_line(font_size));
+    let lines = wrap_text(word, WIDTH as f32 / font_size as f32);
     let longest_width = lines
         .iter()
         .map(|line| line_width(face, line))
@@ -193,28 +195,166 @@ fn draw_bitmap(
     Ok(())
 }
 
-fn characters_per_line(font_size: u8) -> usize {
-    (WIDTH / font_size as u32) as usize
-}
-
-fn wrap_text(text: &str, characters_per_line: usize) -> Vec<String> {
+fn wrap_text(text: &str, line_width: f32) -> Vec<String> {
+    // 统一换行符后，分别处理每个显式文本行，避免自动换行跨过用户输入的换行。
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut lines = Vec::new();
 
-    for line in normalized.split('\n') {
-        let mut current = String::new();
-        for character in line.chars() {
-            current.push(character);
-            if current.chars().count() == characters_per_line {
-                lines.push(std::mem::take(&mut current));
-            }
-        }
-        if !current.is_empty() || line.is_empty() {
-            lines.push(current);
-        }
+    for source_line in normalized.split('\n') {
+        wrap_line(source_line, line_width, &mut lines);
     }
 
     lines
+}
+
+fn wrap_line(mut remaining: &str, line_width: f32, lines: &mut Vec<String>) {
+    if remaining.is_empty() {
+        lines.push(String::new());
+        return;
+    }
+
+    while !remaining.is_empty() {
+        // 从剩余文本开头累计显示宽度，找出本轮触发自动换行的位置。
+        let Some(wrap_at) = wrap_index(remaining, line_width) else {
+            lines.push(remaining.to_owned());
+            return;
+        };
+        let current_line = &remaining[..wrap_at];
+
+        // 当前行有未闭合标记时，向后预读匹配的结束标记；完整短换色段独占一行。
+        if let Some((segment_start, segment_end)) =
+            color_segment_to_isolate(current_line, remaining)
+        {
+            let segment = &remaining[segment_start..segment_end];
+            if text_width(segment) < line_width {
+                if segment_start > 0 {
+                    lines.push(current_line[..segment_start].to_owned());
+                }
+                lines.push(segment.to_owned());
+                remaining = &remaining[segment_end..];
+                continue;
+            }
+        }
+
+        // 没有可独占的完整换色段时，保留普通截断结果并继续处理剩余文本。
+        lines.push(current_line.to_owned());
+        remaining = &remaining[wrap_at..];
+    }
+}
+
+fn color_segment_to_isolate(current_line: &str, remaining: &str) -> Option<(usize, usize)> {
+    // 优先处理导致本轮换行的未闭合标记，结束标记可能位于当前行之后。
+    if let Some(start) = last_unclosed_color_marker(current_line) {
+        let end = color_segment_end(&remaining[start..])?;
+        return Some((start, start + end));
+    }
+
+    // 若当前行没有未闭合标记，则使用行内最靠近行尾的完整换色段。
+    last_complete_color_segment(current_line)
+}
+
+fn wrap_index(text: &str, line_width: f32) -> Option<usize> {
+    let mut width = 0.0;
+
+    for (offset, character) in text.char_indices() {
+        let next_width = width + character_width(character);
+        // 宽度达到上限即请求换行；首个字符过宽时仍写入该字符，保证循环前进。
+        if next_width >= line_width {
+            return Some(if offset == 0 {
+                character.len_utf8()
+            } else {
+                offset
+            });
+        }
+        width = next_width;
+    }
+
+    None
+}
+
+fn last_complete_color_segment(text: &str) -> Option<(usize, usize)> {
+    if text.find('[').is_none() && text.find('【').is_none() {
+        return None;
+    }
+
+    let mut closing = Vec::new();
+    let mut last_segment = None;
+
+    for (offset, character) in text.char_indices() {
+        match character {
+            '【' => closing.push((offset, '】')),
+            '[' => closing.push((offset, ']')),
+            _ if closing
+                .last()
+                .is_some_and(|(_, expected)| *expected == character) =>
+            {
+                let (start, _) = closing.pop().expect("closing marker is present");
+                last_segment = Some((start, offset + character.len_utf8()));
+            }
+            _ => {}
+        }
+    }
+
+    last_segment
+}
+
+fn last_unclosed_color_marker(text: &str) -> Option<usize> {
+    let mut closing = Vec::new();
+
+    for (offset, character) in text.char_indices() {
+        match character {
+            '【' => closing.push((offset, '】')),
+            '[' => closing.push((offset, ']')),
+            _ if closing
+                .last()
+                .is_some_and(|(_, expected)| *expected == character) =>
+            {
+                closing.pop();
+            }
+            _ => {}
+        }
+    }
+
+    closing.last().map(|(start, _)| *start)
+}
+
+fn color_segment_end(text: &str) -> Option<usize> {
+    let mut closing = match text.chars().next()? {
+        '【' => vec!['】'],
+        '[' => vec![']'],
+        _ => return None,
+    };
+
+    for (offset, character) in text.char_indices().skip(1) {
+        match character {
+            '【' => closing.push('】'),
+            '[' => closing.push(']'),
+            _ if closing
+                .last()
+                .is_some_and(|expected| *expected == character) =>
+            {
+                closing.pop();
+                if closing.is_empty() {
+                    return Some(offset + character.len_utf8());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    None
+}
+
+fn text_width(text: &str) -> f32 {
+    text.chars().map(character_width).sum()
+}
+
+fn character_width(character: char) -> f32 {
+    match character {
+        '【' | '】' | '[' | ']' => COLOR_MARKER_WIDTH,
+        character if character.is_ascii_alphabetic() => ENGLISH_CHARACTER_WIDTH,
+        _ => 1.0,
+    }
 }
 
 fn color_segments_with_closing(text: &str, closing: &mut Vec<char>) -> Vec<TextSegment> {
