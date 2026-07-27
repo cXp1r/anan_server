@@ -30,7 +30,7 @@ const FONT_FILE: &str = "SourceHanSerifSC.otf";
 #[derive(Deserialize)]
 struct ImageQuery {
     word: Option<String>,
-    size: Option<String>,
+    isize: Option<String>,
     fsize: Option<u8>,
 }
 
@@ -72,7 +72,7 @@ impl ImageSize {
         match value.unwrap_or("smaller") {
             "smaller" => Ok(Self::Smaller),
             "original" => Ok(Self::Original),
-            _ => Err("size must be smaller or original"),
+            _ => Err("isize must be smaller or original"),
         }
     }
 }
@@ -119,7 +119,7 @@ async fn create_image_response(
         return error_response(StatusCode::BAD_REQUEST, "word is required");
     }
 
-    let size = match ImageSize::parse(query.size.as_deref()) {
+    let size = match ImageSize::parse(query.isize.as_deref()) {
         Ok(size) => size,
         Err(message) => return error_response(StatusCode::BAD_REQUEST, message),
     };
@@ -419,7 +419,7 @@ mod tests {
         assert_eq!(ImageSize::parse(Some("original")), Ok(ImageSize::Original));
         assert_eq!(
             ImageSize::parse(Some("large")),
-            Err("size must be smaller or original")
+            Err("isize must be smaller or original")
         );
     }
 
