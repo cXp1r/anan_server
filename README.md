@@ -3,7 +3,13 @@
 ![Rust](https://img.shields.io/badge/Rust-1.85+-red)
 ![Version](https://img.shields.io/badge/version-1.0.3-green)
 
-一个 Rust HTTP 服务：根据请求在安安的素描本上写字
+<p align="center">
+  <img src="docs/image.png" alt="吾辈现在很不舒服，大声对吾辈说话会害吾辈更不舒服，所以——【出去】" width="512" />
+  <br>
+  <span style="font-size: 24px;">一个 Rust HTTP 服务：根据请求在安安的素描本上写字</span>
+</p>
+
+
 
 ## 环境
 
