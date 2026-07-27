@@ -15,6 +15,8 @@ use axum::{
 use clap::Parser;
 use freetype::{Bitmap, Face, Library, bitmap::PixelMode, face::LoadFlag};
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage, imageops};
+use phf::phf_map;
+use rand::{Rng, seq::IteratorRandom};
 use serde::Deserialize;
 
 const WIDTH: u32 = 700;
@@ -24,8 +26,19 @@ const SMALL_SIZE: u32 = 1300;
 const DEFAULT_FONT_PIXEL_HEIGHT: u8 = 80;
 const DEFAULT_COLOR: Rgba<u8> = Rgba([0, 0, 0, 255]);
 const HIGHLIGHT_COLOR: Rgba<u8> = Rgba([164, 159, 241, 255]);
-const SOURCE_FILE: &str = "Anan11.png";
 const FONT_FILE: &str = "SourceHanSerifSC.otf";
+
+static IMAGE_CATEGORY_MAX_INDEX: phf::Map<&'static str, u64> = phf_map! {
+    "angry" => 2,
+    "cry" => 1,
+    "cute" => 2,
+    "disgusted" => 2,
+    "gloomy" => 3,
+    "happy" => 1,
+    "pitiful" => 2,
+    "shy" => 1,
+    "surprised" => 1,
+};
 
 #[derive(Deserialize)]
 struct ImageQuery {
@@ -45,17 +58,17 @@ struct ServerOptions {
 
 #[derive(Clone)]
 struct AppState {
-    source: RgbaImage,
+    assets_directory: PathBuf,
     font_data: Arc<[u8]>,
 }
 
 impl AppState {
     fn load(
-        source_path: &Path,
+        assets_directory: &Path,
         font_path: &Path,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         Ok(Self {
-            source: image::open(source_path)?.to_rgba8(),
+            assets_directory: assets_directory.to_path_buf(),
             font_data: std::fs::read(font_path)?.into(),
         })
     }
@@ -89,11 +102,8 @@ async fn main() {
     let assets_directory = executable_directory()
         .expect("failed to determine the executable directory")
         .join("assets");
-    let state = AppState::load(
-        &assets_directory.join(SOURCE_FILE),
-        &assets_directory.join(FONT_FILE),
-    )
-    .expect("failed to load the source image or font");
+    let state = AppState::load(&assets_directory, &assets_directory.join(FONT_FILE))
+        .expect("failed to load the source image or font");
     let app = Router::new()
         .route("/", get(create_image_response))
         .with_state(state);
@@ -169,7 +179,8 @@ fn render_image(
     font_size: u8,
     state: &AppState,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
-    let mut image = state.source.clone();
+    let source_path = random_source_path(&state.assets_directory)?;
+    let mut image = image::open(source_path)?.to_rgba8();
     let library = Library::init()?;
     let face = library.new_memory_face2(state.font_data.clone(), 0)?;
     face.set_pixel_sizes(0, font_size as u32)?;
@@ -187,6 +198,24 @@ fn render_image(
     };
 
     Ok(encode_png(rendered)?)
+}
+
+fn random_source_path(
+    assets_directory: &Path,
+) -> Result<PathBuf, Box<dyn std::error::Error + Send + Sync>> {
+    let mut random = rand::thread_rng();
+    let (category, max_index) = IMAGE_CATEGORY_MAX_INDEX
+        .entries()
+        .choose(&mut random)
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "no image categories configured",
+            )
+        })?;
+    let index = random.gen_range(0..=*max_index);
+
+    Ok(assets_directory.join(format!("{category}{index}.png")))
 }
 
 fn draw_word(
@@ -399,7 +428,9 @@ mod tests {
 
     fn test_state() -> AppState {
         AppState {
-            source: RgbaImage::new(SMALL_SIZE, SMALL_SIZE),
+            assets_directory: Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src")
+                .join("assets"),
             font_data: std::fs::read(source_asset_path(FONT_FILE))
                 .expect("the bundled font should exist")
                 .into(),
@@ -420,6 +451,27 @@ mod tests {
         assert_eq!(
             ImageSize::parse(Some("large")),
             Err("isize must be smaller or original")
+        );
+    }
+
+    #[test]
+    fn stores_the_asset_category_max_indices() {
+        assert_eq!(IMAGE_CATEGORY_MAX_INDEX.get("angry"), Some(&2));
+        assert_eq!(IMAGE_CATEGORY_MAX_INDEX.get("disgusted"), Some(&2));
+        assert_eq!(IMAGE_CATEGORY_MAX_INDEX.get("surprised"), Some(&1));
+        assert_eq!(IMAGE_CATEGORY_MAX_INDEX.get("unknown"), None);
+    }
+
+    #[test]
+    fn chooses_an_existing_categorized_image() {
+        let state = test_state();
+        let path = random_source_path(&state.assets_directory)
+            .expect("an image category should produce a path");
+
+        assert!(path.is_file());
+        assert_eq!(
+            path.extension().and_then(|extension| extension.to_str()),
+            Some("png")
         );
     }
 
