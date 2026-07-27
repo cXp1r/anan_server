@@ -9,7 +9,7 @@ use crate::{
     emotion::{best_category, cosine_similarity},
     renderer::{
         DEFAULT_COLOR, DEFAULT_FONT_PIXEL_HEIGHT, HIGHLIGHT_COLOR, SMALL_SIZE, characters_per_line,
-        color_segments, wrap_text,
+        color_segments, color_segments_with_closing, wrap_text,
     },
 };
 
@@ -134,6 +134,20 @@ fn highlights_bracketed_text() {
     assert_eq!(segments[1].text, "【中（内）】");
     assert_eq!(segments[1].color, HIGHLIGHT_COLOR);
     assert_eq!(segments[2].text, "后");
+}
+
+#[test]
+fn highlights_text_when_a_bracket_spans_lines() {
+    let mut closing = Vec::new();
+    let first_line = color_segments_with_closing("前【", &mut closing);
+    let second_line = color_segments_with_closing("中】后", &mut closing);
+
+    assert_eq!(first_line[0].color, DEFAULT_COLOR);
+    assert_eq!(first_line[1].color, HIGHLIGHT_COLOR);
+    assert_eq!(second_line[0].text, "中】");
+    assert_eq!(second_line[0].color, HIGHLIGHT_COLOR);
+    assert_eq!(second_line[1].text, "后");
+    assert_eq!(second_line[1].color, DEFAULT_COLOR);
 }
 
 #[test]

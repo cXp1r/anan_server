@@ -89,12 +89,13 @@ fn draw_word(
     let text_height = line_height * lines.len() as i32;
     let first_baseline = CENTER.1 - text_height / 2 + (metrics.ascender >> 6) as i32;
 
+    let mut closing = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let width = line_width(face, line)?;
         let x = CENTER.0 - longest_width / 2 + (longest_width - width) / 2;
         let baseline = first_baseline + index as i32 * line_height;
         let mut advance = 0;
-        for segment in color_segments(line) {
+        for segment in color_segments_with_closing(line, &mut closing) {
             advance += draw_text_segment(
                 image,
                 face,
@@ -218,6 +219,10 @@ pub(crate) fn wrap_text(text: &str, characters_per_line: usize) -> Vec<String> {
 
 pub(crate) fn color_segments(text: &str) -> Vec<TextSegment> {
     let mut closing = Vec::new();
+    color_segments_with_closing(text, &mut closing)
+}
+
+pub(crate) fn color_segments_with_closing(text: &str, closing: &mut Vec<char>) -> Vec<TextSegment> {
     let mut segments = Vec::new();
 
     for character in text.chars() {
