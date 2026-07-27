@@ -16,14 +16,14 @@ const EMOTION_PROTOTYPES: [(&str, &str); 9] = [
     ("surprised", "惊讶 惊喜 震惊 意外"),
 ];
 
-pub struct EmotionClassifier {
+pub(crate) struct EmotionClassifier {
     model: Mutex<TextEmbedding>,
     categories: Vec<&'static str>,
     prototype_embeddings: Vec<Vec<f32>>,
 }
 
 impl EmotionClassifier {
-    pub fn load() -> Result<Self, AppError> {
+    pub(crate) fn load() -> Result<Self, AppError> {
         let mut model = TextEmbedding::try_new(
             TextInitOptions::new(EmbeddingModel::BGESmallZHV15).with_show_download_progress(true),
         )?;
@@ -43,7 +43,7 @@ impl EmotionClassifier {
         })
     }
 
-    pub fn infer(&self, word: &str) -> Result<&'static str, AppError> {
+    pub(crate) fn infer(&self, word: &str) -> Result<&'static str, AppError> {
         let mut model = self
             .model
             .lock()
@@ -62,7 +62,7 @@ impl EmotionClassifier {
     }
 }
 
-pub(crate) fn best_category(
+fn best_category(
     word_embedding: &[f32],
     categories: &[&'static str],
     prototype_embeddings: &[Vec<f32>],
@@ -77,7 +77,7 @@ pub(crate) fn best_category(
         .map(|(category, _)| category)
 }
 
-pub(crate) fn cosine_similarity(left: &[f32], right: &[f32]) -> Option<f32> {
+fn cosine_similarity(left: &[f32], right: &[f32]) -> Option<f32> {
     if left.is_empty() || left.len() != right.len() {
         return None;
     }

@@ -7,10 +7,10 @@ use crate::{AppError, assets::AppState};
 
 const WIDTH: u32 = 700;
 const CENTER: (i32, i32) = (1201, 1086);
-pub(crate) const SMALL_SIZE: u32 = 1300;
-pub(crate) const DEFAULT_FONT_PIXEL_HEIGHT: u8 = 80;
-pub(crate) const DEFAULT_COLOR: Rgba<u8> = Rgba([0, 0, 0, 255]);
-pub(crate) const HIGHLIGHT_COLOR: Rgba<u8> = Rgba([164, 159, 241, 255]);
+const SMALL_SIZE: u32 = 1300;
+const DEFAULT_FONT_PIXEL_HEIGHT: u8 = 80;
+const DEFAULT_COLOR: Rgba<u8> = Rgba([0, 0, 0, 255]);
+const HIGHLIGHT_COLOR: Rgba<u8> = Rgba([164, 159, 241, 255]);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ImageSize {
@@ -29,9 +29,9 @@ impl ImageSize {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct TextSegment {
-    pub(crate) text: String,
-    pub(crate) color: Rgba<u8>,
+struct TextSegment {
+    text: String,
+    color: Rgba<u8>,
 }
 
 pub(crate) fn font_size(value: Option<u8>) -> Result<u8, &'static str> {
@@ -193,11 +193,11 @@ fn draw_bitmap(
     Ok(())
 }
 
-pub(crate) fn characters_per_line(font_size: u8) -> usize {
+fn characters_per_line(font_size: u8) -> usize {
     (WIDTH / font_size as u32) as usize
 }
 
-pub(crate) fn wrap_text(text: &str, characters_per_line: usize) -> Vec<String> {
+fn wrap_text(text: &str, characters_per_line: usize) -> Vec<String> {
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut lines = Vec::new();
 
@@ -217,12 +217,7 @@ pub(crate) fn wrap_text(text: &str, characters_per_line: usize) -> Vec<String> {
     lines
 }
 
-pub(crate) fn color_segments(text: &str) -> Vec<TextSegment> {
-    let mut closing = Vec::new();
-    color_segments_with_closing(text, &mut closing)
-}
-
-pub(crate) fn color_segments_with_closing(text: &str, closing: &mut Vec<char>) -> Vec<TextSegment> {
+fn color_segments_with_closing(text: &str, closing: &mut Vec<char>) -> Vec<TextSegment> {
     let mut segments = Vec::new();
 
     for character in text.chars() {

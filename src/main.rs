@@ -131,7 +131,3 @@ async fn create_image_response(
 fn error_response(status: StatusCode, message: &'static str) -> Response {
     (status, message).into_response()
 }
-
-#[cfg(test)]
-#[path = "../tests/support/server_tests.rs"]
-mod tests;

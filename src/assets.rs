@@ -11,9 +11,9 @@ use rand::Rng;
 
 use crate::AppError;
 
-pub const FONT_FILE: &str = "SourceHanSerifSC.otf";
+pub(crate) const FONT_FILE: &str = "SourceHanSerifSC.otf";
 
-pub static IMAGE_CATEGORY_MAX_INDEX: phf::Map<&'static str, u64> = phf_map! {
+static IMAGE_CATEGORY_MAX_INDEX: phf::Map<&'static str, u64> = phf_map! {
     "angry" => 2,
     "cry" => 1,
     "cute" => 2,
@@ -26,7 +26,7 @@ pub static IMAGE_CATEGORY_MAX_INDEX: phf::Map<&'static str, u64> = phf_map! {
 };
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
-pub enum ImageLoadMode {
+pub(crate) enum ImageLoadMode {
     Realtime,
     Preload,
 }
@@ -38,13 +38,13 @@ enum ImageStore {
 }
 
 #[derive(Clone)]
-pub struct AppState {
+pub(crate) struct AppState {
     images: ImageStore,
     pub(crate) font_data: Arc<[u8]>,
 }
 
 impl AppState {
-    pub fn load(
+    pub(crate) fn load(
         assets_directory: &Path,
         font_path: &Path,
         image_load_mode: ImageLoadMode,
@@ -74,7 +74,7 @@ impl AppState {
     }
 }
 
-pub fn executable_directory() -> std::io::Result<PathBuf> {
+pub(crate) fn executable_directory() -> std::io::Result<PathBuf> {
     let executable = std::env::current_exe()?;
     executable.parent().map(Path::to_path_buf).ok_or_else(|| {
         std::io::Error::new(
@@ -84,7 +84,7 @@ pub fn executable_directory() -> std::io::Result<PathBuf> {
     })
 }
 
-pub(crate) fn random_source_file_name(category: &str) -> Result<String, AppError> {
+fn random_source_file_name(category: &str) -> Result<String, AppError> {
     let mut random = rand::thread_rng();
     let max_index = IMAGE_CATEGORY_MAX_INDEX.get(category).ok_or_else(|| {
         std::io::Error::new(
@@ -97,9 +97,7 @@ pub(crate) fn random_source_file_name(category: &str) -> Result<String, AppError
     Ok(format!("{category}{index}.png"))
 }
 
-pub(crate) fn preload_images(
-    assets_directory: &Path,
-) -> Result<HashMap<String, RgbaImage>, AppError> {
+fn preload_images(assets_directory: &Path) -> Result<HashMap<String, RgbaImage>, AppError> {
     let mut images = HashMap::new();
     for (category, max_index) in IMAGE_CATEGORY_MAX_INDEX.entries() {
         for index in 0..=*max_index {
