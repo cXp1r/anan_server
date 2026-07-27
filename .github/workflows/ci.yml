@@ -22,7 +22,7 @@ jobs:
             platform: linux
             architecture: x86_64
             executable: anan-server
-          - runner: macos-13
+          - runner: macos-latest
             platform: macos
             architecture: x86_64
             executable: anan-server
