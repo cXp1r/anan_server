@@ -1,7 +1,7 @@
 # 安安的素描本
 
 ![Rust](https://img.shields.io/badge/Rust-1.85+-red)
-![Version](https://img.shields.io/badge/version-1.0.3-green)
+![Version](https://img.shields.io/badge/version-1.0.0-green)
 
 <div align="center">
   <img src="docs/image.png" alt="吾辈现在很不舒服，大声对吾辈说话会害吾辈更不舒服，所以——【出去】" width="256" />
