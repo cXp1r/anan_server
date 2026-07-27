@@ -2,26 +2,27 @@ use std::{
     io::Cursor,
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
-use ab_glyph::{FontArc, PxScale};
 use axum::{
+    Router,
     extract::{Query, State},
-    http::{header, HeaderValue, StatusCode},
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
-    Router,
 };
 use clap::Parser;
-use image::{imageops, DynamicImage, ImageFormat, Rgba, RgbaImage};
-use imageproc::drawing::{draw_text_mut, text_size};
+use freetype::{Bitmap, Face, Library, bitmap::PixelMode, face::LoadFlag};
+use image::{DynamicImage, ImageFormat, Rgba, RgbaImage, imageops};
 use serde::Deserialize;
 
-const WIDTH: u32 = 720;
+const WIDTH: u32 = 700;
 const HEIGHT: u32 = 440;
 const CENTER: (i32, i32) = (1201, 1086);
 const SMALL_SIZE: u32 = 1300;
-const FONT_SIZE: f32 = 80.0;
+const FONT_PIXEL_HEIGHT: u32 = 80;
+const CHARACTERS_PER_LINE: usize = (WIDTH / FONT_PIXEL_HEIGHT) as usize;
 const DEFAULT_COLOR: Rgba<u8> = Rgba([0, 0, 0, 255]);
 const HIGHLIGHT_COLOR: Rgba<u8> = Rgba([164, 159, 241, 255]);
 const SOURCE_FILE: &str = "Anan11.png";
@@ -45,7 +46,7 @@ struct ServerOptions {
 #[derive(Clone)]
 struct AppState {
     source: RgbaImage,
-    font: FontArc,
+    font_data: Arc<[u8]>,
 }
 
 impl AppState {
@@ -55,7 +56,7 @@ impl AppState {
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         Ok(Self {
             source: image::open(source_path)?.to_rgba8(),
-            font: FontArc::try_from_vec(std::fs::read(font_path)?)?,
+            font_data: std::fs::read(font_path)?.into(),
         })
     }
 }
@@ -157,7 +158,10 @@ fn render_image(
     state: &AppState,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
     let mut image = state.source.clone();
-    draw_word(&mut image, word, &state.font);
+    let library = Library::init()?;
+    let face = library.new_memory_face2(state.font_data.clone(), 0)?;
+    face.set_pixel_sizes(0, FONT_PIXEL_HEIGHT)?;
+    draw_word(&mut image, word, &face)?;
 
     let rendered = match size {
         ImageSize::Smaller => {
@@ -173,67 +177,147 @@ fn render_image(
     Ok(encode_png(rendered)?)
 }
 
-fn draw_word(image: &mut RgbaImage, word: &str, font: &FontArc) {
-    let scale = PxScale::from(FONT_SIZE);
-    let lines = wrap_text(word, font, scale);
+fn draw_word(
+    image: &mut RgbaImage,
+    word: &str,
+    face: &Face<Arc<[u8]>>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let lines = wrap_text(word);
     let longest_width = lines
         .iter()
-        .map(|line| text_width(font, scale, line))
+        .map(|line| line_width(face, line))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
         .max()
         .unwrap_or(0);
-    let line_height = text_size(scale, font, "A").1 as i32 + 4;
+    let metrics = face.size_metrics().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, "font has no size metrics")
+    })?;
+    let line_height = (metrics.height >> 6) as i32 + 4;
     let text_height = line_height * lines.len() as i32;
-    let start_y = CENTER.1 - text_height / 2;
+    let first_baseline = CENTER.1 - text_height / 2 + (metrics.ascender >> 6) as i32;
 
     for (index, line) in lines.iter().enumerate() {
-        let line_width = text_width(font, scale, line);
-        let x = CENTER.0 - longest_width as i32 / 2 + (longest_width - line_width) as i32 / 2;
-        let y = start_y + index as i32 * line_height;
-        draw_text_mut(image, DEFAULT_COLOR, x, y, scale, font, line);
-        let mut width_before = 0;
+        let width = line_width(face, line)?;
+        let x = CENTER.0 - longest_width / 2 + (longest_width - width) / 2;
+        let baseline = first_baseline + index as i32 * line_height;
+        let mut advance = 0;
         for segment in color_segments(line) {
-            if segment.color == HIGHLIGHT_COLOR {
-                draw_text_mut(
-                    image,
-                    segment.color,
-                    x + width_before as i32,
-                    y,
-                    scale,
-                    font,
-                    &segment.text,
-                );
-            }
-            width_before += text_width(font, scale, &segment.text);
+            advance += draw_text_segment(
+                image,
+                face,
+                &segment.text,
+                x + advance,
+                baseline,
+                segment.color,
+            )?;
         }
     }
+
+    Ok(())
 }
 
-fn wrap_text(text: &str, font: &FontArc, scale: PxScale) -> Vec<String> {
-    let maximum_width = text_width(font, scale, "安安安安安安安安");
-    text.replace("\r\n", "\n")
-        .replace('\r', "\n")
-        .split('\n')
-        .map(|line| {
-            let mut wrapped = Vec::new();
-            let mut current = String::new();
-            for character in line.chars() {
-                let mut candidate = current.clone();
-                candidate.push(character);
-                if !current.is_empty() && text_width(font, scale, &candidate) > maximum_width {
-                    wrapped.push(current);
-                    current = character.to_string();
-                } else {
-                    current = candidate;
-                }
+fn line_width(face: &Face<Arc<[u8]>>, text: &str) -> freetype::FtResult<i32> {
+    let mut width = 0;
+    for character in text.chars() {
+        face.load_char(character as usize, LoadFlag::DEFAULT)?;
+        width += (face.glyph().advance().x >> 6) as i32;
+    }
+
+    Ok(width)
+}
+
+fn draw_text_segment(
+    image: &mut RgbaImage,
+    face: &Face<Arc<[u8]>>,
+    text: &str,
+    x: i32,
+    baseline: i32,
+    color: Rgba<u8>,
+) -> Result<i32, Box<dyn std::error::Error + Send + Sync>> {
+    let mut advance = 0;
+    for character in text.chars() {
+        face.load_char(character as usize, LoadFlag::RENDER)?;
+        let glyph = face.glyph();
+        draw_bitmap(
+            image,
+            glyph.bitmap(),
+            x + advance + glyph.bitmap_left(),
+            baseline - glyph.bitmap_top(),
+            color,
+        )?;
+        advance += (glyph.advance().x >> 6) as i32;
+    }
+
+    Ok(advance)
+}
+
+fn draw_bitmap(
+    image: &mut RgbaImage,
+    bitmap: Bitmap,
+    x: i32,
+    y: i32,
+    color: Rgba<u8>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if bitmap.pixel_mode()? != PixelMode::Gray {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "only grayscale FreeType glyphs are supported",
+        )
+        .into());
+    }
+
+    let width = bitmap.width();
+    let rows = bitmap.rows();
+    let pitch = bitmap.pitch();
+    let buffer = bitmap.buffer();
+
+    for row in 0..rows {
+        let source_row = if pitch >= 0 { row } else { rows - 1 - row };
+        for column in 0..width {
+            let destination_x = x + column;
+            let destination_y = y + row;
+            if destination_x < 0
+                || destination_y < 0
+                || destination_x >= image.width() as i32
+                || destination_y >= image.height() as i32
+            {
+                continue;
             }
-            wrapped.push(current);
-            wrapped.join("\n")
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-        .split('\n')
-        .map(str::to_owned)
-        .collect()
+
+            let coverage = buffer[(source_row * pitch.abs() + column) as usize] as u16;
+            let pixel = image.get_pixel_mut(destination_x as u32, destination_y as u32);
+            for channel in 0..3 {
+                pixel[channel] = ((color[channel] as u16 * coverage
+                    + pixel[channel] as u16 * (255 - coverage)
+                    + 127)
+                    / 255) as u8;
+            }
+            pixel[3] = 255;
+        }
+    }
+
+    Ok(())
+}
+
+fn wrap_text(text: &str) -> Vec<String> {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines = Vec::new();
+
+    for line in normalized.split('\n') {
+        let mut current = String::new();
+        for character in line.chars() {
+            current.push(character);
+            if current.chars().count() == CHARACTERS_PER_LINE {
+                lines.push(std::mem::take(&mut current));
+            }
+        }
+        if !current.is_empty() || line.is_empty() {
+            lines.push(current);
+        }
+    }
+
+    lines
 }
 
 fn color_segments(text: &str) -> Vec<TextSegment> {
@@ -285,10 +369,6 @@ fn color_segments(text: &str) -> Vec<TextSegment> {
     segments
 }
 
-fn text_width(font: &FontArc, scale: PxScale, text: &str) -> u32 {
-    text_size(scale, font, text).0
-}
-
 fn encode_png(image: RgbaImage) -> Result<Vec<u8>, image::ImageError> {
     let mut output = Vec::new();
     DynamicImage::ImageRgba8(image).write_to(&mut Cursor::new(&mut output), ImageFormat::Png)?;
@@ -303,10 +383,9 @@ mod tests {
     fn test_state() -> AppState {
         AppState {
             source: RgbaImage::new(SMALL_SIZE, SMALL_SIZE),
-            font: FontArc::try_from_vec(
-                std::fs::read(source_asset_path(FONT_FILE)).expect("the bundled font should exist"),
-            )
-            .expect("the bundled font should be valid"),
+            font_data: std::fs::read(source_asset_path(FONT_FILE))
+                .expect("the bundled font should exist")
+                .into(),
         }
     }
 
@@ -325,6 +404,31 @@ mod tests {
             ImageSize::parse(Some("large")),
             Err("size must be smaller or original")
         );
+    }
+
+    #[test]
+    fn wraps_text_at_the_width_to_font_size_ratio() {
+        assert_eq!(CHARACTERS_PER_LINE, 9);
+        assert_eq!(wrap_text("1234567890"), vec!["123456789", "0"]);
+    }
+
+    #[test]
+    fn uses_an_80_pixel_cjk_glyph_height() {
+        let state = test_state();
+        let library = Library::init().expect("FreeType should initialize");
+        let face = library
+            .new_memory_face2(state.font_data, 0)
+            .expect("the bundled font should load");
+        face.set_pixel_sizes(0, FONT_PIXEL_HEIGHT)
+            .expect("FreeType should accept the pixel size");
+        face.load_char('测' as usize, LoadFlag::RENDER)
+            .expect("the test glyph should render");
+
+        assert_eq!(
+            face.size_metrics().unwrap().y_ppem,
+            FONT_PIXEL_HEIGHT as u16
+        );
+        assert_eq!(face.glyph().bitmap().pixel_mode().unwrap(), PixelMode::Gray);
     }
 
     #[test]
