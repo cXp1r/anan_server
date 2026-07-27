@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     io::Cursor,
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
@@ -12,7 +13,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use freetype::{Bitmap, Face, Library, bitmap::PixelMode, face::LoadFlag};
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage, imageops};
 use phf::phf_map;
@@ -54,11 +55,26 @@ struct ServerOptions {
 
     #[arg(long, default_value_t = 8000)]
     port: u16,
+
+    #[arg(long, value_enum, default_value_t = ImageLoadMode::Realtime)]
+    image_load_mode: ImageLoadMode,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum ImageLoadMode {
+    Realtime,
+    Preload,
+}
+
+#[derive(Clone)]
+enum ImageStore {
+    Realtime(PathBuf),
+    Preloaded(Arc<HashMap<String, RgbaImage>>),
 }
 
 #[derive(Clone)]
 struct AppState {
-    assets_directory: PathBuf,
+    images: ImageStore,
     font_data: Arc<[u8]>,
 }
 
@@ -66,11 +82,30 @@ impl AppState {
     fn load(
         assets_directory: &Path,
         font_path: &Path,
+        image_load_mode: ImageLoadMode,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         Ok(Self {
-            assets_directory: assets_directory.to_path_buf(),
+            images: match image_load_mode {
+                ImageLoadMode::Realtime => ImageStore::Realtime(assets_directory.to_path_buf()),
+                ImageLoadMode::Preload => {
+                    ImageStore::Preloaded(Arc::new(preload_images(assets_directory)?))
+                }
+            },
             font_data: std::fs::read(font_path)?.into(),
         })
+    }
+
+    fn random_source_image(&self) -> Result<RgbaImage, Box<dyn std::error::Error + Send + Sync>> {
+        let file_name = random_source_file_name()?;
+        match &self.images {
+            ImageStore::Realtime(assets_directory) => {
+                Ok(image::open(assets_directory.join(file_name))?.to_rgba8())
+            }
+            ImageStore::Preloaded(images) => images.get(&file_name).cloned().ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::NotFound, "preloaded image is missing")
+                    .into()
+            }),
+        }
     }
 }
 
@@ -102,8 +137,12 @@ async fn main() {
     let assets_directory = executable_directory()
         .expect("failed to determine the executable directory")
         .join("assets");
-    let state = AppState::load(&assets_directory, &assets_directory.join(FONT_FILE))
-        .expect("failed to load the source image or font");
+    let state = AppState::load(
+        &assets_directory,
+        &assets_directory.join(FONT_FILE),
+        options.image_load_mode,
+    )
+    .expect("failed to load the source image or font");
     let app = Router::new()
         .route("/", get(create_image_response))
         .with_state(state);
@@ -179,8 +218,7 @@ fn render_image(
     font_size: u8,
     state: &AppState,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
-    let source_path = random_source_path(&state.assets_directory)?;
-    let mut image = image::open(source_path)?.to_rgba8();
+    let mut image = state.random_source_image()?;
     let library = Library::init()?;
     let face = library.new_memory_face2(state.font_data.clone(), 0)?;
     face.set_pixel_sizes(0, font_size as u32)?;
@@ -200,9 +238,7 @@ fn render_image(
     Ok(encode_png(rendered)?)
 }
 
-fn random_source_path(
-    assets_directory: &Path,
-) -> Result<PathBuf, Box<dyn std::error::Error + Send + Sync>> {
+fn random_source_file_name() -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
     let mut random = rand::thread_rng();
     let (category, max_index) = IMAGE_CATEGORY_MAX_INDEX
         .entries()
@@ -215,7 +251,24 @@ fn random_source_path(
         })?;
     let index = random.gen_range(0..=*max_index);
 
-    Ok(assets_directory.join(format!("{category}{index}.png")))
+    Ok(format!("{category}{index}.png"))
+}
+
+fn preload_images(
+    assets_directory: &Path,
+) -> Result<HashMap<String, RgbaImage>, Box<dyn std::error::Error + Send + Sync>> {
+    let mut images = HashMap::new();
+    for (category, max_index) in IMAGE_CATEGORY_MAX_INDEX.entries() {
+        for index in 0..=*max_index {
+            let file_name = format!("{category}{index}.png");
+            images.insert(
+                file_name.clone(),
+                image::open(assets_directory.join(file_name))?.to_rgba8(),
+            );
+        }
+    }
+
+    Ok(images)
 }
 
 fn draw_word(
@@ -428,9 +481,7 @@ mod tests {
 
     fn test_state() -> AppState {
         AppState {
-            assets_directory: Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("src")
-                .join("assets"),
+            images: ImageStore::Realtime(source_assets_directory()),
             font_data: std::fs::read(source_asset_path(FONT_FILE))
                 .expect("the bundled font should exist")
                 .into(),
@@ -438,10 +489,13 @@ mod tests {
     }
 
     fn source_asset_path(file_name: &str) -> PathBuf {
+        source_assets_directory().join(file_name)
+    }
+
+    fn source_assets_directory() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("src")
             .join("assets")
-            .join(file_name)
     }
 
     #[test]
@@ -464,15 +518,24 @@ mod tests {
 
     #[test]
     fn chooses_an_existing_categorized_image() {
-        let state = test_state();
-        let path = random_source_path(&state.assets_directory)
-            .expect("an image category should produce a path");
+        let file_name =
+            random_source_file_name().expect("an image category should produce a file name");
+        let path = source_assets_directory().join(file_name);
 
         assert!(path.is_file());
         assert_eq!(
             path.extension().and_then(|extension| extension.to_str()),
             Some("png")
         );
+    }
+
+    #[test]
+    fn preloads_every_categorized_image() {
+        let images = preload_images(&source_assets_directory())
+            .expect("every categorized image should preload");
+
+        assert_eq!(images.len(), 24);
+        assert!(images.contains_key("disgusted2.png"));
     }
 
     #[test]

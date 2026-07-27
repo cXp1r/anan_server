@@ -30,6 +30,15 @@ cargo run --release
 cargo run --release -- --host 127.0.0.1 --port 8080
 ```
 
+图片加载模式通过 `--image-load-mode` 选择：
+
+```shell
+cargo run --release -- --image-load-mode realtime
+cargo run --release -- --image-load-mode preload
+```
+
+`realtime` 为默认模式，每次请求从资源目录读取随机底图；`preload` 会在启动时读取并解码全部分类图片，后续请求从内存中获取随机底图。
+
 ## 接口
 
 ```text
