@@ -1,0 +1,90 @@
+# 安安的素描本
+
+![Rust](https://img.shields.io/badge/Rust-1.85+-red)
+![Version](https://img.shields.io/badge/version-1.0.3-green)
+
+一个 Rust HTTP 服务：根据请求在安安的素描本上写字
+
+## 环境
+
+- Rust stable 工具链（含 Cargo）
+- Windows、Linux 或 macOS
+
+## 本地运行
+
+开发模式：
+
+```shell
+cargo run
+```
+
+发布模式：
+
+```shell
+cargo run --release
+```
+
+默认监听 `0.0.0.0:8000`。可通过命令行参数指定监听地址和端口：
+
+```shell
+cargo run --release -- --host 127.0.0.1 --port 8080
+```
+
+## 接口
+
+```text
+GET /?word=<文本>&size=<smaller|original>
+```
+
+示例：
+
+```text
+http://127.0.0.1:8000/?word=测试&size=smaller
+```
+
+参数说明：
+
+| 参数 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `word` | 是 | 无 | 要绘制的文本，不能为空。 |
+| `size` | 否 | `smaller` | `smaller` 返回居中裁剪的 `1300x1300` 图片~~安安酱大头照~~；`original` 返回原始尺寸。~~安安酱全身照~~ |
+
+成功时响应为 `200 OK`，`Content-Type` 为 `image/png`。缺少 `word` 或 `size` 非法时返回 `400 Bad Request`。
+
+## 资源与构建
+
+项目资源统一存放于 `src/assets/`，包括不同表情的安安、魔裁原装字体。`build.rs` 会在每次 `cargo build`、`cargo run` 或测试构建时将该目录复制到可执行文件同级目录：
+
+```text
+src/assets/ # 源资源目录
+```
+
+程序始终通过自身可执行文件的位置查找 `assets/`，因此可以从任意工作目录启动，不依赖项目根目录。
+
+## 发布与 MSI
+
+发布构建：
+
+```shell
+cargo build --release
+```
+
+交付或制作 MSI 时，必须把下列内容安装到同一目录：
+
+```text
+anan-server.exe
+assets/
+```
+
+不能只分发 `anan-server.exe`，否则服务启动时无法加载原图与字体。
+
+## 测试
+
+```shell
+cargo fmt --check
+cargo test
+```
+## 鸣谢
+
+感谢 [b站大佬KevinLiu486的解包脚本和素材](https://www.bilibili.com/opus/1123912238970699814)
+感谢 我朋友的创意
