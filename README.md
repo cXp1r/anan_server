@@ -3,13 +3,23 @@
 ![Rust](https://img.shields.io/badge/Rust-1.85+-red)
 ![Version](https://img.shields.io/badge/version-1.0.3-green)
 
-<p align="center">
-  <img src="docs/image.png" alt="吾辈现在很不舒服，大声对吾辈说话会害吾辈更不舒服，所以——【出去】" width="512" />
-  <br>
-  <span style="font-size: 24px;">一个 Rust HTTP 服务：根据请求在安安的素描本上写字</span>
-</p>
+<div align="center">
+  <img src="docs/image.png" alt="吾辈现在很不舒服，大声对吾辈说话会害吾辈更不舒服，所以——【出去】" width="256" />
+  <img src="docs/image1.png" alt="吾辈现在很不舒服，大声对吾辈说话会害吾辈更不舒服，所以——【出去】" width="256" />
+</div>
+
+一个 Rust HTTP 轻量级服务器：根据请求在安安的素描本上写字, 会自动换行.
+
+## 功能介绍
+字体采用魔裁的字体, 当检测到使用【】/[] 时会将符号和其内容设置成洗脑魔法颜色
 
 
+请求参数介绍
+| 参数 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `word` | 是 | 无 | 要绘制的文本，不能为空。 |
+| `isize` | 否 | `smaller` | `smaller` 返回居中裁剪的 `1300x1300` 图片。~~安安酱大头照~~；`original` 返回原始尺寸。~~安安酱全身照~~ |
+| `fsize` | 否 | `80` | FreeType 字体像素高度，取值范围为 `1-255`。 |
 
 ## 环境
 
@@ -57,13 +67,6 @@ GET /?word=<文本>&isize=<smaller|original>&fsize=<1-255>
 http://127.0.0.1:8000/?word=测试&isize=smaller&fsize=80
 ```
 
-参数说明：
-
-| 参数 | 必填 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `word` | 是 | 无 | 要绘制的文本，不能为空。 |
-| `isize` | 否 | `smaller` | `smaller` 返回居中裁剪的 `1300x1300` 图片~~安安酱大头照~~；`original` 返回原始尺寸。~~安安酱全身照~~ |
-| `fsize` | 否 | `80` | FreeType 字体像素高度，取值范围为 `1-255`。 |
 
 成功时响应为 `200 OK`，`Content-Type` 为 `image/png`。缺少 `word`、`isize` 非法或 `fsize=0` 时返回 `400 Bad Request`。
 
