@@ -21,8 +21,7 @@ const WIDTH: u32 = 700;
 const HEIGHT: u32 = 440;
 const CENTER: (i32, i32) = (1201, 1086);
 const SMALL_SIZE: u32 = 1300;
-const FONT_PIXEL_HEIGHT: u32 = 80;
-const CHARACTERS_PER_LINE: usize = (WIDTH / FONT_PIXEL_HEIGHT) as usize;
+const DEFAULT_FONT_PIXEL_HEIGHT: u8 = 80;
 const DEFAULT_COLOR: Rgba<u8> = Rgba([0, 0, 0, 255]);
 const HIGHLIGHT_COLOR: Rgba<u8> = Rgba([164, 159, 241, 255]);
 const SOURCE_FILE: &str = "Anan11.png";
@@ -32,6 +31,7 @@ const FONT_FILE: &str = "SourceHanSerifSC.otf";
 struct ImageQuery {
     word: Option<String>,
     size: Option<String>,
+    fsize: Option<u8>,
 }
 
 #[derive(Parser)]
@@ -123,8 +123,12 @@ async fn create_image_response(
         Ok(size) => size,
         Err(message) => return error_response(StatusCode::BAD_REQUEST, message),
     };
+    let font_size = match font_size(query.fsize) {
+        Ok(font_size) => font_size,
+        Err(message) => return error_response(StatusCode::BAD_REQUEST, message),
+    };
 
-    match render_image(&word, size, &state) {
+    match render_image(&word, size, font_size, &state) {
         Ok(content) => (
             StatusCode::OK,
             [(header::CONTENT_TYPE, HeaderValue::from_static("image/png"))],
@@ -142,6 +146,13 @@ fn error_response(status: StatusCode, message: &'static str) -> Response {
     (status, message).into_response()
 }
 
+fn font_size(value: Option<u8>) -> Result<u8, &'static str> {
+    match value.unwrap_or(DEFAULT_FONT_PIXEL_HEIGHT) {
+        0 => Err("fsize must be greater than zero"),
+        value => Ok(value),
+    }
+}
+
 fn executable_directory() -> std::io::Result<PathBuf> {
     let executable = std::env::current_exe()?;
     executable.parent().map(Path::to_path_buf).ok_or_else(|| {
@@ -155,13 +166,14 @@ fn executable_directory() -> std::io::Result<PathBuf> {
 fn render_image(
     word: &str,
     size: ImageSize,
+    font_size: u8,
     state: &AppState,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
     let mut image = state.source.clone();
     let library = Library::init()?;
     let face = library.new_memory_face2(state.font_data.clone(), 0)?;
-    face.set_pixel_sizes(0, FONT_PIXEL_HEIGHT)?;
-    draw_word(&mut image, word, &face)?;
+    face.set_pixel_sizes(0, font_size as u32)?;
+    draw_word(&mut image, word, font_size, &face)?;
 
     let rendered = match size {
         ImageSize::Smaller => {
@@ -180,9 +192,10 @@ fn render_image(
 fn draw_word(
     image: &mut RgbaImage,
     word: &str,
+    font_size: u8,
     face: &Face<Arc<[u8]>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let lines = wrap_text(word);
+    let lines = wrap_text(word, characters_per_line(font_size));
     let longest_width = lines
         .iter()
         .map(|line| line_width(face, line))
@@ -300,7 +313,11 @@ fn draw_bitmap(
     Ok(())
 }
 
-fn wrap_text(text: &str) -> Vec<String> {
+fn characters_per_line(font_size: u8) -> usize {
+    (WIDTH / font_size as u32) as usize
+}
+
+fn wrap_text(text: &str, characters_per_line: usize) -> Vec<String> {
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut lines = Vec::new();
 
@@ -308,7 +325,7 @@ fn wrap_text(text: &str) -> Vec<String> {
         let mut current = String::new();
         for character in line.chars() {
             current.push(character);
-            if current.chars().count() == CHARACTERS_PER_LINE {
+            if current.chars().count() == characters_per_line {
                 lines.push(std::mem::take(&mut current));
             }
         }
@@ -407,9 +424,19 @@ mod tests {
     }
 
     #[test]
+    fn parses_font_sizes() {
+        assert_eq!(font_size(None), Ok(DEFAULT_FONT_PIXEL_HEIGHT));
+        assert_eq!(font_size(Some(64)), Ok(64));
+        assert_eq!(font_size(Some(0)), Err("fsize must be greater than zero"));
+    }
+
+    #[test]
     fn wraps_text_at_the_width_to_font_size_ratio() {
-        assert_eq!(CHARACTERS_PER_LINE, 9);
-        assert_eq!(wrap_text("1234567890"), vec!["123456789", "0"]);
+        assert_eq!(characters_per_line(DEFAULT_FONT_PIXEL_HEIGHT), 8);
+        assert_eq!(
+            wrap_text("123456789", characters_per_line(80)),
+            vec!["12345678", "9"]
+        );
     }
 
     #[test]
@@ -419,14 +446,14 @@ mod tests {
         let face = library
             .new_memory_face2(state.font_data, 0)
             .expect("the bundled font should load");
-        face.set_pixel_sizes(0, FONT_PIXEL_HEIGHT)
+        face.set_pixel_sizes(0, DEFAULT_FONT_PIXEL_HEIGHT as u32)
             .expect("FreeType should accept the pixel size");
         face.load_char('测' as usize, LoadFlag::RENDER)
             .expect("the test glyph should render");
 
         assert_eq!(
             face.size_metrics().unwrap().y_ppem,
-            FONT_PIXEL_HEIGHT as u16
+            DEFAULT_FONT_PIXEL_HEIGHT as u16
         );
         assert_eq!(face.glyph().bitmap().pixel_mode().unwrap(), PixelMode::Gray);
     }
@@ -445,8 +472,13 @@ mod tests {
     #[test]
     fn smaller_image_is_a_1300_pixel_square() {
         let state = test_state();
-        let content = render_image("测试", ImageSize::Smaller, &state)
-            .expect("the in-memory source and bundled font should render");
+        let content = render_image(
+            "测试",
+            ImageSize::Smaller,
+            DEFAULT_FONT_PIXEL_HEIGHT,
+            &state,
+        )
+        .expect("the in-memory source and bundled font should render");
         let rendered = image::load_from_memory(&content).expect("the result should be a PNG");
 
         assert_eq!(rendered.dimensions(), (SMALL_SIZE, SMALL_SIZE));

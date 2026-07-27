@@ -33,13 +33,13 @@ cargo run --release -- --host 127.0.0.1 --port 8080
 ## 接口
 
 ```text
-GET /?word=<文本>&size=<smaller|original>
+GET /?word=<文本>&size=<smaller|original>&fsize=<1-255>
 ```
 
 示例：
 
 ```text
-http://127.0.0.1:8000/?word=测试&size=smaller
+http://127.0.0.1:8000/?word=测试&size=smaller&fsize=80
 ```
 
 参数说明：
@@ -48,8 +48,9 @@ http://127.0.0.1:8000/?word=测试&size=smaller
 | --- | --- | --- | --- |
 | `word` | 是 | 无 | 要绘制的文本，不能为空。 |
 | `size` | 否 | `smaller` | `smaller` 返回居中裁剪的 `1300x1300` 图片~~安安酱大头照~~；`original` 返回原始尺寸。~~安安酱全身照~~ |
+| `fsize` | 否 | `80` | FreeType 字体像素高度，取值范围为 `1-255`。 |
 
-成功时响应为 `200 OK`，`Content-Type` 为 `image/png`。缺少 `word` 或 `size` 非法时返回 `400 Bad Request`。
+成功时响应为 `200 OK`，`Content-Type` 为 `image/png`。缺少 `word`、`size` 非法或 `fsize=0` 时返回 `400 Bad Request`。
 
 ## 资源与构建
 
