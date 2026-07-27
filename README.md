@@ -85,24 +85,18 @@ src/assets/ # 源资源目录
 
 程序始终通过自身可执行文件的位置查找 `assets/`，因此可以从任意工作目录启动，不依赖项目根目录。
 
-## 发布与 MSI
+## 发布包
 
-发布构建：
-
-```shell
-cargo build --release
-```
-
-交付或制作 MSI 时，必须把下列内容安装到同一目录：
+推送任意 Git tag 时，[`.github/workflows/ci.yml`](.github/workflows/ci.yml) 会在 Windows、Linux 与 macOS Runner 构建 release 包，并自动创建同名 GitHub Release。附件名为 `anan-server-<tag>-<platform>-x86_64.zip`，其中包含：
 
 ```text
-anan-server.exe
+anan-server[.exe]
 assets/
 ```
 
-不能只分发 `anan-server.exe`，否则服务启动时无法加载原图与字体。
+程序默认监听 `0.0.0.0:8000`。不能只分发可执行文件，否则服务启动时无法加载原图与字体。
 
-首次运行安装包时仍需要网络下载语义模型；若安装环境必须离线，需要在目标用户环境预热模型缓存，或在后续版本中将模型目录作为安装包资源一并分发。
+首次运行程序时仍需要网络下载语义模型；若运行环境必须离线，需要在目标用户环境预热模型缓存，或在后续版本中将模型目录作为发布资源一并分发。
 
 ## 测试
 
