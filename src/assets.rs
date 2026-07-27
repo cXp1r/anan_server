@@ -8,25 +8,52 @@ use clap::ValueEnum;
 use image::RgbaImage;
 use phf::phf_map;
 use rand::Rng;
+use serde::Deserialize;
 
 use crate::AppError;
 
 pub(crate) const FONT_FILE: &str = "SourceHanSerifSC.otf";
 
-static IMAGE_CATEGORY_MAX_INDEX: phf::Map<&'static str, u64> = phf_map! {
-    "angry" => 2,
-    "cry" => 1,
-    "cute" => 2,
-    "disgusted" => 2,
-    "gloomy" => 3,
-    "happy" => 1,
-    "pitiful" => 2,
-    "shy" => 1,
-    "surprised" => 1,
+static IMAGE_CATEGORY_COUNTS: phf::Map<&'static str, (u8, u8)> = phf_map! {
+    "angry" => (3, 3),
+    "cry" => (2, 1),
+    "cute" => (3, 0),
+    "disgusted" => (3, 2),
+    "gloomy" => (4, 0),
+    "happy" => (2, 1),
+    "pitiful" => (3, 0),
+    "scared" => (1, 0),
+    "shy" => (2, 0),
+    "speechless" => (0, 2),
+    "surprised" => (1, 0),
 };
 
-pub(crate) fn is_image_category(category: &str) -> bool {
-    IMAGE_CATEGORY_MAX_INDEX.contains_key(category)
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ImageForm {
+    #[default]
+    Normal,
+    Super,
+}
+
+impl ImageForm {
+    fn directory(self) -> &'static str {
+        match self {
+            Self::Normal => "normal_anan",
+            Self::Super => "super_anan",
+        }
+    }
+
+    fn image_count(self, counts: (u8, u8)) -> u8 {
+        match self {
+            Self::Normal => counts.0,
+            Self::Super => counts.1,
+        }
+    }
+}
+
+pub(crate) fn is_image_category(form: ImageForm, category: &str) -> bool {
+    image_count(form, category).is_some_and(|count| count > 0)
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -38,7 +65,7 @@ pub(crate) enum ImageLoadMode {
 #[derive(Clone)]
 enum ImageStore {
     Realtime(PathBuf),
-    Preloaded(Arc<HashMap<String, RgbaImage>>),
+    Preloaded(Arc<HashMap<(ImageForm, &'static str, u8), RgbaImage>>),
 }
 
 #[derive(Clone)]
@@ -64,16 +91,26 @@ impl AppState {
         })
     }
 
-    pub(crate) fn random_source_image(&self, category: &str) -> Result<RgbaImage, AppError> {
-        let file_name = random_source_file_name(category)?;
+    pub(crate) fn random_source_image(
+        &self,
+        form: ImageForm,
+        category: &str,
+    ) -> Result<RgbaImage, AppError> {
+        let image_index = random_source_image_index(form, category)?;
         match &self.images {
             ImageStore::Realtime(assets_directory) => {
-                Ok(image::open(assets_directory.join(file_name))?.to_rgba8())
+                Ok(
+                    image::open(image_path(assets_directory, form, category, image_index))?
+                        .to_rgba8(),
+                )
             }
-            ImageStore::Preloaded(images) => images.get(&file_name).cloned().ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::NotFound, "preloaded image is missing")
-                    .into()
-            }),
+            ImageStore::Preloaded(images) => images
+                .get(&(form, category, image_index))
+                .cloned()
+                .ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::NotFound, "preloaded image is missing")
+                        .into()
+                }),
         }
     }
 }
@@ -88,30 +125,68 @@ pub(crate) fn executable_directory() -> std::io::Result<PathBuf> {
     })
 }
 
-fn random_source_file_name(category: &str) -> Result<String, AppError> {
-    let mut random = rand::thread_rng();
-    let max_index = IMAGE_CATEGORY_MAX_INDEX.get(category).ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "image category is not configured",
-        )
-    })?;
-    let index = random.gen_range(0..=*max_index);
-
-    Ok(format!("{category}{index}.png"))
+fn image_count(form: ImageForm, category: &str) -> Option<u8> {
+    IMAGE_CATEGORY_COUNTS
+        .get(category)
+        .map(|&counts| form.image_count(counts))
 }
 
-fn preload_images(assets_directory: &Path) -> Result<HashMap<String, RgbaImage>, AppError> {
+fn random_source_image_index(form: ImageForm, category: &str) -> Result<u8, AppError> {
+    let count = image_count(form, category)
+        .filter(|&count| count > 0)
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "image category is not configured for the selected form",
+            )
+        })?;
+
+    Ok(rand::thread_rng().gen_range(0..count))
+}
+
+fn image_path(assets_directory: &Path, form: ImageForm, category: &str, index: u8) -> PathBuf {
+    assets_directory
+        .join(form.directory())
+        .join(format!("{category}{index}.png"))
+}
+
+fn preload_images(
+    assets_directory: &Path,
+) -> Result<HashMap<(ImageForm, &'static str, u8), RgbaImage>, AppError> {
     let mut images = HashMap::new();
-    for (category, max_index) in IMAGE_CATEGORY_MAX_INDEX.entries() {
-        for index in 0..=*max_index {
-            let file_name = format!("{category}{index}.png");
-            images.insert(
-                file_name.clone(),
-                image::open(assets_directory.join(file_name))?.to_rgba8(),
-            );
+    for (&category, &counts) in IMAGE_CATEGORY_COUNTS.entries() {
+        for form in [ImageForm::Normal, ImageForm::Super] {
+            for index in 0..form.image_count(counts) {
+                images.insert(
+                    (form, category, index),
+                    image::open(image_path(assets_directory, form, category, index))?.to_rgba8(),
+                );
+            }
         }
     }
 
     Ok(images)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configured_images_exist_in_source_assets() {
+        let assets_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/assets");
+
+        for (&category, &counts) in IMAGE_CATEGORY_COUNTS.entries() {
+            for form in [ImageForm::Normal, ImageForm::Super] {
+                for index in 0..form.image_count(counts) {
+                    let path = image_path(&assets_directory, form, category, index);
+                    assert!(
+                        path.is_file(),
+                        "configured image does not exist: {}",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
 }

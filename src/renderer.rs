@@ -3,7 +3,10 @@ use std::{io::Cursor, sync::Arc};
 use freetype::{Bitmap, Face, Library, bitmap::PixelMode, face::LoadFlag};
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage, imageops};
 
-use crate::{AppError, assets::AppState};
+use crate::{
+    AppError,
+    assets::{AppState, ImageForm},
+};
 
 const WIDTH: u32 = 700;
 const CENTER: (i32, i32) = (1196, 1086);
@@ -46,11 +49,12 @@ pub(crate) fn font_size(value: Option<u8>) -> Result<u8, &'static str> {
 pub(crate) fn render_image(
     word: &str,
     category: &str,
+    form: ImageForm,
     size: ImageSize,
     font_size: u8,
     state: &AppState,
 ) -> Result<Vec<u8>, AppError> {
-    let mut image = state.random_source_image(category)?;
+    let mut image = state.random_source_image(form, category)?;
     let library = Library::init()?;
     let face = library.new_memory_face2(state.font_data.clone(), 0)?;
     face.set_pixel_sizes(0, font_size as u32)?;

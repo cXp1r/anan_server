@@ -7,7 +7,9 @@ use std::{
     sync::Arc,
 };
 
-use assets::{AppState, FONT_FILE, ImageLoadMode, executable_directory, is_image_category};
+use assets::{
+    AppState, FONT_FILE, ImageForm, ImageLoadMode, executable_directory, is_image_category,
+};
 use axum::{
     Router,
     extract::{Query, State},
@@ -26,6 +28,7 @@ type AppError = Box<dyn std::error::Error + Send + Sync>;
 struct ImageQuery {
     word: Option<String>,
     emotion: Option<String>,
+    form: Option<ImageForm>,
     isize: Option<String>,
     fsize: Option<u8>,
 }
@@ -98,6 +101,7 @@ async fn create_image_response(
     if word.is_empty() {
         return error_response(StatusCode::BAD_REQUEST, "word is required");
     }
+    let form = query.form.unwrap_or_default();
 
     let size = match ImageSize::parse(query.isize.as_deref()) {
         Ok(size) => size,
@@ -108,15 +112,21 @@ async fn create_image_response(
         Err(message) => return error_response(StatusCode::BAD_REQUEST, message),
     };
     let category = match query.emotion.as_deref() {
-        Some(category) if is_image_category(category) => category,
+        Some(category) if is_image_category(form, category) => category,
         Some(_) => {
             return error_response(
                 StatusCode::BAD_REQUEST,
-                "emotion must be a configured image category",
+                "emotion is not available for the selected form",
             );
         }
         None => match state.emotion_classifier.infer(&word) {
-            Ok(category) => category,
+            Ok(category) if is_image_category(form, category) => category,
+            Ok(_) => {
+                return error_response(
+                    StatusCode::BAD_REQUEST,
+                    "inferred emotion is not available for the selected form; specify emotion",
+                );
+            }
             Err(error) => {
                 eprintln!("failed to infer emotion: {error}");
                 return error_response(
@@ -127,7 +137,7 @@ async fn create_image_response(
         },
     };
 
-    match render_image(&word, category, size, font_size, &state.assets) {
+    match render_image(&word, category, form, size, font_size, &state.assets) {
         Ok(content) => (
             StatusCode::OK,
             [(header::CONTENT_TYPE, HeaderValue::from_static("image/png"))],
