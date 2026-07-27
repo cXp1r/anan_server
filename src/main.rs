@@ -3,7 +3,7 @@ use std::{
     io::Cursor,
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 use axum::{
@@ -14,14 +14,15 @@ use axum::{
     routing::get,
 };
 use clap::{Parser, ValueEnum};
+use fastembed::{EmbeddingModel, TextEmbedding, TextInitOptions};
 use freetype::{Bitmap, Face, Library, bitmap::PixelMode, face::LoadFlag};
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage, imageops};
 use phf::phf_map;
-use rand::{Rng, seq::IteratorRandom};
+use rand::Rng;
 use serde::Deserialize;
 
 const WIDTH: u32 = 700;
-const HEIGHT: u32 = 440;
+//const HEIGHT: u32 = 440;
 const CENTER: (i32, i32) = (1201, 1086);
 const SMALL_SIZE: u32 = 1300;
 const DEFAULT_FONT_PIXEL_HEIGHT: u8 = 80;
@@ -40,6 +41,18 @@ static IMAGE_CATEGORY_MAX_INDEX: phf::Map<&'static str, u64> = phf_map! {
     "shy" => 1,
     "surprised" => 1,
 };
+
+const EMOTION_PROTOTYPES: [(&str, &str); 9] = [
+    ("angry", "生气 愤怒 恼火 烦躁"),
+    ("cry", "伤心 难过 哭泣 悲伤"),
+    ("cute", "可爱 卖萌 俏皮 软萌"),
+    ("disgusted", "嫌弃 厌恶 反感 不耐烦"),
+    ("gloomy", "害怕 恐惧 紧张 阴郁"),
+    ("happy", "开心 高兴 快乐 愉快"),
+    ("pitiful", "委屈 可怜 无助 难受"),
+    ("shy", "害羞 脸红 腼腆 不好意思"),
+    ("surprised", "惊讶 惊喜 震惊 意外"),
+];
 
 #[derive(Deserialize)]
 struct ImageQuery {
@@ -78,6 +91,58 @@ struct AppState {
     font_data: Arc<[u8]>,
 }
 
+#[derive(Clone)]
+struct ServerState {
+    assets: AppState,
+    emotion_classifier: Arc<EmotionClassifier>,
+}
+
+struct EmotionClassifier {
+    model: Mutex<TextEmbedding>,
+    categories: Vec<&'static str>,
+    prototype_embeddings: Vec<Vec<f32>>,
+}
+
+impl EmotionClassifier {
+    fn load() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let mut model = TextEmbedding::try_new(
+            TextInitOptions::new(EmbeddingModel::BGESmallZHV15).with_show_download_progress(true),
+        )?;
+        let prototype_texts: Vec<&str> = EMOTION_PROTOTYPES
+            .iter()
+            .map(|(_, prototype)| *prototype)
+            .collect();
+        let prototype_embeddings = model.embed(prototype_texts, None)?;
+
+        Ok(Self {
+            model: Mutex::new(model),
+            categories: EMOTION_PROTOTYPES
+                .iter()
+                .map(|(category, _)| *category)
+                .collect(),
+            prototype_embeddings,
+        })
+    }
+
+    fn infer(&self, word: &str) -> Result<&'static str, Box<dyn std::error::Error + Send + Sync>> {
+        let mut model = self
+            .model
+            .lock()
+            .map_err(|_| std::io::Error::other("emotion model lock is poisoned"))?;
+        let word_embedding = model
+            .embed(vec![word], None)?
+            .pop()
+            .ok_or_else(|| std::io::Error::other("emotion model returned no embedding"))?;
+
+        best_category(
+            &word_embedding,
+            &self.categories,
+            &self.prototype_embeddings,
+        )
+        .ok_or_else(|| std::io::Error::other("emotion model returned an invalid embedding").into())
+    }
+}
+
 impl AppState {
     fn load(
         assets_directory: &Path,
@@ -95,8 +160,11 @@ impl AppState {
         })
     }
 
-    fn random_source_image(&self) -> Result<RgbaImage, Box<dyn std::error::Error + Send + Sync>> {
-        let file_name = random_source_file_name()?;
+    fn random_source_image(
+        &self,
+        category: &str,
+    ) -> Result<RgbaImage, Box<dyn std::error::Error + Send + Sync>> {
+        let file_name = random_source_file_name(category)?;
         match &self.images {
             ImageStore::Realtime(assets_directory) => {
                 Ok(image::open(assets_directory.join(file_name))?.to_rgba8())
@@ -106,6 +174,19 @@ impl AppState {
                     .into()
             }),
         }
+    }
+}
+
+impl ServerState {
+    fn load(
+        assets_directory: &Path,
+        font_path: &Path,
+        image_load_mode: ImageLoadMode,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(Self {
+            assets: AppState::load(assets_directory, font_path, image_load_mode)?,
+            emotion_classifier: Arc::new(EmotionClassifier::load()?),
+        })
     }
 }
 
@@ -137,12 +218,13 @@ async fn main() {
     let assets_directory = executable_directory()
         .expect("failed to determine the executable directory")
         .join("assets");
-    let state = AppState::load(
+    println!("Loading emotion model...");
+    let state = ServerState::load(
         &assets_directory,
         &assets_directory.join(FONT_FILE),
         options.image_load_mode,
     )
-    .expect("failed to load the source image or font");
+    .expect("failed to load application state");
     let app = Router::new()
         .route("/", get(create_image_response))
         .with_state(state);
@@ -158,7 +240,7 @@ async fn main() {
 }
 
 async fn create_image_response(
-    State(state): State<AppState>,
+    State(state): State<ServerState>,
     Query(query): Query<ImageQuery>,
 ) -> Response {
     let Some(word) = query.word else {
@@ -177,7 +259,15 @@ async fn create_image_response(
         Err(message) => return error_response(StatusCode::BAD_REQUEST, message),
     };
 
-    match render_image(&word, size, font_size, &state) {
+    let category = match state.emotion_classifier.infer(&word) {
+        Ok(category) => category,
+        Err(error) => {
+            eprintln!("failed to infer emotion: {error}");
+            return error_response(StatusCode::INTERNAL_SERVER_ERROR, "failed to infer emotion");
+        }
+    };
+
+    match render_image(&word, category, size, font_size, &state.assets) {
         Ok(content) => (
             StatusCode::OK,
             [(header::CONTENT_TYPE, HeaderValue::from_static("image/png"))],
@@ -214,11 +304,12 @@ fn executable_directory() -> std::io::Result<PathBuf> {
 
 fn render_image(
     word: &str,
+    category: &str,
     size: ImageSize,
     font_size: u8,
     state: &AppState,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
-    let mut image = state.random_source_image()?;
+    let mut image = state.random_source_image(category)?;
     let library = Library::init()?;
     let face = library.new_memory_face2(state.font_data.clone(), 0)?;
     face.set_pixel_sizes(0, font_size as u32)?;
@@ -238,20 +329,50 @@ fn render_image(
     Ok(encode_png(rendered)?)
 }
 
-fn random_source_file_name() -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+fn random_source_file_name(
+    category: &str,
+) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
     let mut random = rand::thread_rng();
-    let (category, max_index) = IMAGE_CATEGORY_MAX_INDEX
-        .entries()
-        .choose(&mut random)
-        .ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "no image categories configured",
-            )
-        })?;
+    let max_index = IMAGE_CATEGORY_MAX_INDEX.get(category).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "image category is not configured",
+        )
+    })?;
     let index = random.gen_range(0..=*max_index);
 
     Ok(format!("{category}{index}.png"))
+}
+
+fn best_category(
+    word_embedding: &[f32],
+    categories: &[&'static str],
+    prototype_embeddings: &[Vec<f32>],
+) -> Option<&'static str> {
+    categories
+        .iter()
+        .zip(prototype_embeddings)
+        .filter_map(|(category, prototype_embedding)| {
+            cosine_similarity(word_embedding, prototype_embedding).map(|score| (*category, score))
+        })
+        .max_by(|(_, left), (_, right)| left.total_cmp(right))
+        .map(|(category, _)| category)
+}
+
+fn cosine_similarity(left: &[f32], right: &[f32]) -> Option<f32> {
+    if left.is_empty() || left.len() != right.len() {
+        return None;
+    }
+
+    let (mut dot_product, mut left_length, mut right_length) = (0.0, 0.0, 0.0);
+    for (&left_value, &right_value) in left.iter().zip(right) {
+        dot_product += left_value * right_value;
+        left_length += left_value * left_value;
+        right_length += right_value * right_value;
+    }
+    let denominator = left_length.sqrt() * right_length.sqrt();
+
+    (denominator > 0.0).then_some(dot_product / denominator)
 }
 
 fn preload_images(
@@ -433,14 +554,6 @@ fn color_segments(text: &str) -> Vec<TextSegment> {
                 closing.push(']');
                 HIGHLIGHT_COLOR
             }
-            '<' => {
-                closing.push('>');
-                HIGHLIGHT_COLOR
-            }
-            '（' => {
-                closing.push('）');
-                HIGHLIGHT_COLOR
-            }
             _ if closing
                 .last()
                 .is_some_and(|expected| *expected == character) =>
@@ -518,15 +631,33 @@ mod tests {
 
     #[test]
     fn chooses_an_existing_categorized_image() {
-        let file_name =
-            random_source_file_name().expect("an image category should produce a file name");
-        let path = source_assets_directory().join(file_name);
+        let file_name = random_source_file_name("disgusted")
+            .expect("an image category should produce a file name");
+        let path = source_assets_directory().join(&file_name);
 
         assert!(path.is_file());
+        assert!(file_name.starts_with("disgusted"));
         assert_eq!(
             path.extension().and_then(|extension| extension.to_str()),
             Some("png")
         );
+    }
+
+    #[test]
+    fn selects_the_most_similar_emotion_category() {
+        let categories = ["angry", "happy", "surprised"];
+        let prototypes = vec![vec![1.0, 0.0], vec![0.0, 1.0], vec![-1.0, 0.0]];
+
+        assert_eq!(
+            best_category(&[0.1, 0.9], &categories, &prototypes),
+            Some("happy")
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_embedding_vectors() {
+        assert_eq!(cosine_similarity(&[1.0], &[1.0, 0.0]), None);
+        assert_eq!(cosine_similarity(&[0.0], &[0.0]), None);
     }
 
     #[test]
@@ -589,6 +720,7 @@ mod tests {
         let state = test_state();
         let content = render_image(
             "测试",
+            "happy",
             ImageSize::Smaller,
             DEFAULT_FONT_PIXEL_HEIGHT,
             &state,

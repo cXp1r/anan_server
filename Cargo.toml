@@ -7,6 +7,7 @@ edition = "2024"
 axum = "0.7"
 clap = { version = "4", features = ["derive"] }
 freetype-rs = "0.32"
+fastembed = { version = "5.17.3", default-features = false, features = ["ort-download-binaries-native-tls", "hf-hub-native-tls"] }
 image = "0.25"
 phf = { version = "0.11", features = ["macros"] }
 rand = "0.8"
