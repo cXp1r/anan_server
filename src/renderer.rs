@@ -11,6 +11,7 @@ use crate::{
 const WIDTH: u32 = 700;
 const CENTER: ((i32, i32), (i32, i32)) = ((1196, 1086), (1392, 1186));
 const SMALL_SIZES: (u32, u32) = (1300, 1400);
+const SMALL_CROP_CENTER_X: (u32, u32) = (1195, 1464);
 const DEFAULT_FONT_PIXEL_HEIGHT: u8 = 80;
 const DEFAULT_COLOR: Rgba<u8> = Rgba([0, 0, 0, 255]);
 const HIGHLIGHT_COLOR: Rgba<u8> = Rgba([164, 159, 241, 255]);
@@ -63,10 +64,10 @@ pub(crate) fn render_image(
     let rendered = match size {
         ImageSize::Smaller => {
             let smaller_size = smaller_size(form);
-            if image.width() < smaller_size || image.height() < smaller_size {
-                return Err("source image is smaller than the requested crop".into());
+            let left = smaller_crop_left(form);
+            if image.width() < left + smaller_size || image.height() < smaller_size {
+                return Err("source image does not contain the requested crop".into());
             }
-            let left = (image.width() - smaller_size) / 2;
             imageops::crop_imm(&image, left, 0, smaller_size, smaller_size).to_image()
         }
         ImageSize::Original => image,
@@ -130,6 +131,15 @@ fn smaller_size(form: ImageForm) -> u32 {
         ImageForm::Normal => SMALL_SIZES.0,
         ImageForm::Super => SMALL_SIZES.1,
     }
+}
+
+fn smaller_crop_left(form: ImageForm) -> u32 {
+    let center_x = match form {
+        ImageForm::Normal => SMALL_CROP_CENTER_X.0,
+        ImageForm::Super => SMALL_CROP_CENTER_X.1,
+    };
+
+    center_x - smaller_size(form) / 2
 }
 
 fn line_width(face: &Face<Arc<[u8]>>, text: &str) -> freetype::FtResult<i32> {
@@ -431,5 +441,11 @@ mod tests {
     fn smaller_size_depends_on_form() {
         assert_eq!(smaller_size(ImageForm::Normal), 1300);
         assert_eq!(smaller_size(ImageForm::Super), 1400);
+    }
+
+    #[test]
+    fn smaller_crop_left_depends_on_form() {
+        assert_eq!(smaller_crop_left(ImageForm::Normal), 545);
+        assert_eq!(smaller_crop_left(ImageForm::Super), 764);
     }
 }
