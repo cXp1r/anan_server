@@ -1,0 +1,13 @@
+[package]
+name = "anan-server"
+version = "1.0.0"
+edition = "2024"
+
+[dependencies]
+anan-render = { path = "../anan_render" }
+anan-infer = { path = "../anan_infer" }
+axum = "0.7"
+clap = { version = "4", features = ["derive"] }
+fastembed = { version = "5.17.3", default-features = false, features = ["ort-download-binaries-native-tls", "hf-hub-native-tls"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }

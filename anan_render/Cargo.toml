@@ -1,0 +1,14 @@
+[package]
+name = "anan-render"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "anan_render"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+freetype-rs = "0.32"
+image = "0.25"
+phf = { version = "0.11", features = ["macros"] }
+rand = "0.8"

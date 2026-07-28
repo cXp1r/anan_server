@@ -1,0 +1,15 @@
+[package]
+name = "anan_gui"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anan-infer = { path = "../anan_infer" }
+anan-render = { path = "../anan_render" }
+eframe = "0.28"
+arboard = "3.6.1"
+rdev = "0.5.3"
+enigo = "0.6.1"
+serde = { version = "1.0", features = ["derive"] }
+toml = "0.7"
+image = "0.25"

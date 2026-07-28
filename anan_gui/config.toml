@@ -1,0 +1,6 @@
+hotkey = "Ctrl+Shift+C"
+infer_enabled = true
+default_emotion = "happy"
+form = "normal"
+image_size = "smaller"
+font_size = 80

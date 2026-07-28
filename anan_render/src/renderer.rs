@@ -4,7 +4,7 @@ use freetype::{Bitmap, Face, Library, bitmap::PixelMode, face::LoadFlag};
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage, imageops};
 
 use crate::{
-    AppError,
+    Error,
     assets::{AppState, ImageForm},
 };
 
@@ -19,13 +19,13 @@ const ENGLISH_CHARACTER_WIDTH: f32 = 0.5;
 const COLOR_MARKER_WIDTH: f32 = 0.375;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ImageSize {
+pub enum ImageSize {
     Smaller,
     Original,
 }
 
 impl ImageSize {
-    pub(crate) fn parse(value: Option<&str>) -> Result<Self, &'static str> {
+    pub fn parse(value: Option<&str>) -> Result<Self, &'static str> {
         match value.unwrap_or("smaller") {
             "smaller" => Ok(Self::Smaller),
             "original" => Ok(Self::Original),
@@ -40,7 +40,7 @@ struct TextSegment {
     color: Rgba<u8>,
 }
 
-pub(crate) fn font_size(value: Option<u8>) -> Result<u8, &'static str> {
+pub fn font_size(value: Option<u8>) -> Result<u8, &'static str> {
     match value.unwrap_or(DEFAULT_FONT_PIXEL_HEIGHT) {
         0 => Err("fsize must be greater than zero"),
         value => Ok(value),
@@ -54,7 +54,7 @@ pub(crate) fn render_image(
     size: ImageSize,
     font_size: u8,
     state: &AppState,
-) -> Result<Vec<u8>, AppError> {
+) -> Result<Vec<u8>, Error> {
     let mut image = state.random_source_image(form, category)?;
     let library = Library::init()?;
     let face = library.new_memory_face2(state.font_data.clone(), 0)?;
@@ -82,7 +82,7 @@ fn draw_word(
     font_size: u8,
     face: &Face<Arc<[u8]>>,
     center: (i32, i32),
-) -> Result<(), AppError> {
+) -> Result<(), Error> {
     let lines = wrap_text(word, WIDTH as f32 / font_size as f32);
     let longest_width = lines
         .iter()
@@ -159,7 +159,7 @@ fn draw_text_segment(
     x: i32,
     baseline: i32,
     color: Rgba<u8>,
-) -> Result<i32, AppError> {
+) -> Result<i32, Error> {
     let mut advance = 0;
     for character in text.chars() {
         face.load_char(character as usize, LoadFlag::RENDER)?;
@@ -183,7 +183,7 @@ fn draw_bitmap(
     x: i32,
     y: i32,
     color: Rgba<u8>,
-) -> Result<(), AppError> {
+) -> Result<(), Error> {
     if bitmap.pixel_mode()? != PixelMode::Gray {
         return Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,

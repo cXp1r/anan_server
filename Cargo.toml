@@ -1,27 +1,8 @@
-[package]
-name = "anan-server"
-version = "1.0.0"
-edition = "2024"
-
-[profile.dev]
-opt-level = 0
-debug = 0
-incremental = true
-codegen-units = 256
-lto = false
-
-[profile.release]
-opt-level = "z"
-lto = "fat"
-codegen-units = 1
-
-[dependencies]
-axum = "0.7"
-clap = { version = "4", features = ["derive"] }
-freetype-rs = "0.32"
-fastembed = { version = "5.17.3", default-features = false, features = ["ort-download-binaries-native-tls", "hf-hub-native-tls"] }
-image = "0.25"
-phf = { version = "0.11", features = ["macros"] }
-rand = "0.8"
-serde = { version = "1", features = ["derive"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+[workspace]
+resolver = "1"
+members = [
+    "anan_render",
+    "anan_infer",
+    "anan_server",
+    "anan_gui",
+]

@@ -3,12 +3,15 @@
 ![Rust](https://img.shields.io/badge/Rust-1.85+-red)
 ![Version](https://img.shields.io/badge/version-1.0.0-green)
 
+## 调试中
+
 <div align="center">
   <img src="docs/image.png" alt="吾辈现在很不舒服，大声对吾辈说话会害吾辈更不舒服，所以——【出去】" width="256" />
   <img src="docs/image1.png" alt="吾辈现在很不舒服，大声对吾辈说话会害吾辈更不舒服，所以——【出去】" width="256" />
 </div>
 
 一个 Rust HTTP 轻量级服务器：根据请求在安安的素描本上写字, 会自动换行.
+
 
 ## 功能介绍
 - 魔女化: 图片资源来源见鸣谢处

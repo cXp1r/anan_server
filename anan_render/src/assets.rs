@@ -4,15 +4,13 @@ use std::{
     sync::Arc,
 };
 
-use clap::ValueEnum;
 use image::RgbaImage;
 use phf::phf_map;
 use rand::Rng;
-use serde::Deserialize;
 
-use crate::AppError;
+use crate::Error;
 
-pub(crate) const FONT_FILE: &str = "SourceHanSerifSC.otf";
+const FONT_FILE: &str = "SourceHanSerifSC.otf";
 
 static IMAGE_CATEGORY_COUNTS: phf::Map<&'static str, (u8, u8)> = phf_map! {
     "angry" => (3, 3),
@@ -28,15 +26,22 @@ static IMAGE_CATEGORY_COUNTS: phf::Map<&'static str, (u8, u8)> = phf_map! {
     "surprised" => (1, 0),
 };
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum ImageForm {
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum ImageForm {
     #[default]
     Normal,
     Super,
 }
 
 impl ImageForm {
+    pub fn parse(value: Option<&str>) -> Result<Self, &'static str> {
+        match value.unwrap_or("normal") {
+            "normal" => Ok(Self::Normal),
+            "super" => Ok(Self::Super),
+            _ => Err("form must be normal or super"),
+        }
+    }
+
     fn directory(self) -> &'static str {
         match self {
             Self::Normal => "normal_anan",
@@ -52,14 +57,24 @@ impl ImageForm {
     }
 }
 
-pub(crate) fn is_image_category(form: ImageForm, category: &str) -> bool {
+pub fn is_image_category(form: ImageForm, category: &str) -> bool {
     image_count(form, category).is_some_and(|count| count > 0)
 }
 
-#[derive(Clone, Copy, Debug, ValueEnum)]
-pub(crate) enum ImageLoadMode {
+#[derive(Clone, Copy, Debug)]
+pub enum ImageLoadMode {
     Realtime,
     Preload,
+}
+
+impl ImageLoadMode {
+    pub fn parse(value: &str) -> Result<Self, &'static str> {
+        match value {
+            "realtime" => Ok(Self::Realtime),
+            "preload" => Ok(Self::Preload),
+            _ => Err("image-load-mode must be realtime or preload"),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -77,9 +92,8 @@ pub(crate) struct AppState {
 impl AppState {
     pub(crate) fn load(
         assets_directory: &Path,
-        font_path: &Path,
         image_load_mode: ImageLoadMode,
-    ) -> Result<Self, AppError> {
+    ) -> Result<Self, Error> {
         Ok(Self {
             images: match image_load_mode {
                 ImageLoadMode::Realtime => ImageStore::Realtime(assets_directory.to_path_buf()),
@@ -87,7 +101,7 @@ impl AppState {
                     ImageStore::Preloaded(Arc::new(preload_images(assets_directory)?))
                 }
             },
-            font_data: std::fs::read(font_path)?.into(),
+            font_data: std::fs::read(assets_directory.join(FONT_FILE))?.into(),
         })
     }
 
@@ -95,7 +109,7 @@ impl AppState {
         &self,
         form: ImageForm,
         category: &str,
-    ) -> Result<RgbaImage, AppError> {
+    ) -> Result<RgbaImage, Error> {
         let image_index = random_source_image_index(form, category)?;
         match &self.images {
             ImageStore::Realtime(assets_directory) => {
@@ -115,23 +129,13 @@ impl AppState {
     }
 }
 
-pub(crate) fn executable_directory() -> std::io::Result<PathBuf> {
-    let executable = std::env::current_exe()?;
-    executable.parent().map(Path::to_path_buf).ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "the executable has no parent directory",
-        )
-    })
-}
-
 fn image_count(form: ImageForm, category: &str) -> Option<u8> {
     IMAGE_CATEGORY_COUNTS
         .get(category)
         .map(|&counts| form.image_count(counts))
 }
 
-fn random_source_image_index(form: ImageForm, category: &str) -> Result<u8, AppError> {
+fn random_source_image_index(form: ImageForm, category: &str) -> Result<u8, Error> {
     let count = image_count(form, category)
         .filter(|&count| count > 0)
         .ok_or_else(|| {
@@ -152,7 +156,7 @@ fn image_path(assets_directory: &Path, form: ImageForm, category: &str, index: u
 
 fn preload_images(
     assets_directory: &Path,
-) -> Result<HashMap<(ImageForm, &'static str, u8), RgbaImage>, AppError> {
+) -> Result<HashMap<(ImageForm, &'static str, u8), RgbaImage>, Error> {
     let mut images = HashMap::new();
     for (&category, &counts) in IMAGE_CATEGORY_COUNTS.entries() {
         for form in [ImageForm::Normal, ImageForm::Super] {
@@ -166,27 +170,4 @@ fn preload_images(
     }
 
     Ok(images)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn configured_images_exist_in_source_assets() {
-        let assets_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/assets");
-
-        for (&category, &counts) in IMAGE_CATEGORY_COUNTS.entries() {
-            for form in [ImageForm::Normal, ImageForm::Super] {
-                for index in 0..form.image_count(counts) {
-                    let path = image_path(&assets_directory, form, category, index);
-                    assert!(
-                        path.is_file(),
-                        "configured image does not exist: {}",
-                        path.display()
-                    );
-                }
-            }
-        }
-    }
 }

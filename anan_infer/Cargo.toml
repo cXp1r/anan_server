@@ -1,0 +1,8 @@
+[package]
+name = "anan-infer"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anan-render = { path = "../anan_render" }
+fastembed = { version = "5.17.3", default-features = false, features = ["ort-download-binaries-native-tls", "hf-hub-native-tls"] }
