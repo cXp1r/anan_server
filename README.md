@@ -22,7 +22,17 @@
 - 情绪推断：使用 `BGE Large ZH v1.5` 计算输入文本与中文情绪原型的语义相似度。
 - 两种入口：`anan-server` 提供 HTTP 接口，`anan_gui` 提供全局热键和剪贴板工作流。
 
+## 使用
+### 开箱即用
+可下载右侧 release 发布的版本，请根据个人需求选择 
+| 类别 | 说明 |
+| --- | --- |
+| anan-gui | 提供聊天软件边写边发功能，单次渲染指定参数功能 |
+| anan-server | 提供一个 HTTP 服务器，使用方法见下文，可用于联合 qq 机器人（我就是这么搞的，后续我要迁移到 render-core 搭配插件） |
+| render-core | 提供核心的渲染服务 |
 
+### git 部署 
+这边建议 `--release` 启动，否则渲染需要 1s 以上
 
 ## 项目结构
 
@@ -122,7 +132,7 @@ GUI 会监听全局热键，复制当前选中文本，渲染成图片写回剪�
 
 ## 资源与构建
 
-服务端资源位于 `anan_server/src/assets/`，包括两套安安图片和 `SourceHanSerifSC.otf` 字体。`anan_server/build.rs` 会在构建时把资源复制到可执行文件同级的 `assets/` 目录：
+资源位于 workspace 根目录的 `assets/`，包括两套安安图片和 `SourceHanSerifSC.otf` 字体。`anan_server/build.rs` 与 `anan_gui/build.rs` 会在构建时把资源复制到可执行文件同级的 `assets/` 目录：
 
 ```text
 target/debug/assets/
